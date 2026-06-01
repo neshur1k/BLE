@@ -30,8 +30,8 @@ class BleRepository(context: Context) {
     private val _devices = MutableStateFlow<List<BluetoothDevice>>(emptyList())
     val devices: StateFlow<List<BluetoothDevice>> = _devices
 
-    private val _bloodPressure = MutableStateFlow<String?>(null)  // "120/80 mmHg, pulse 72"
-    val bloodPressure: StateFlow<String?> = _bloodPressure
+    private val _heartRate = MutableStateFlow<Int?>(null)  // "120/80 mmHg, pulse 72"
+    val heartRate: StateFlow<Int?> = _heartRate
 
     private val _connectionState = MutableStateFlow("Disconnected")
     val connectionState: StateFlow<String> = _connectionState
@@ -91,13 +91,13 @@ class BleRepository(context: Context) {
         currentGatt?.close()
         currentGatt = null
         _connectionState.value = "Disconnected"
-        _bloodPressure.value = null
+        _heartRate.value = null
     }
 
     fun refreshData() {
         currentGatt?.let { gatt ->
-            val service = gatt.getService(BLOOD_PRESSURE_SERVICE_UUID)
-            val characteristic = service?.getCharacteristic(BLOOD_PRESSURE_MEASUREMENT_UUID)
+            val service = gatt.getService(HEART_RATE_SERVICE_UUID)
+            val characteristic = service?.getCharacteristic(HEART_RATE_MEASUREMENT_UUID)
             characteristic?.let {
                 val success = gatt.readCharacteristic(it)
                 println("Ручное обновление данных: $success")
@@ -112,7 +112,7 @@ class BleRepository(context: Context) {
                 gatt.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 _connectionState.value = "Disconnected"
-                _bloodPressure.value = null
+                _heartRate.value = null
             }
         }
 
@@ -120,13 +120,13 @@ class BleRepository(context: Context) {
             println("onServicesDiscovered: status = $status")
 
             if (status == BluetoothGatt.GATT_SUCCESS) {
-                val service = gatt.getService(BLOOD_PRESSURE_SERVICE_UUID)
+                val service = gatt.getService(HEART_RATE_SERVICE_UUID)
                 if (service == null) {
                     println("Blood Pressure Service НЕ НАЙДЕН!")
                     return
                 }
 
-                val characteristic = service.getCharacteristic(BLOOD_PRESSURE_MEASUREMENT_UUID)
+                val characteristic = service.getCharacteristic(HEART_RATE_MEASUREMENT_UUID)
                 if (characteristic == null) {
                     println("Blood Pressure Measurement НЕ НАЙДЕНА!")
                     return
@@ -146,13 +146,6 @@ class BleRepository(context: Context) {
                     delay(500)
                     val readSuccess = gatt.readCharacteristic(characteristic)
                     println("Первое чтение после задержки: $readSuccess")
-
-                    // Цикл чтения
-                    while (true) {
-                        delay(5000)
-                        val cycleSuccess = gatt.readCharacteristic(characteristic)
-                        println("Циклическое чтение: $cycleSuccess")
-                    }
                 }
             } else {
                 println("Обнаружение сервисов провалилось: status = $status")
@@ -164,10 +157,25 @@ class BleRepository(context: Context) {
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 val value = characteristic.value
                 println("Значение получено (hex): ${value?.joinToString(" ") { "%02x".format(it) } ?: "null"}")
-                parseBloodPressureData(characteristic)
+                parseHeartRate(characteristic)
             } else {
                 println("Ошибка чтения: status = $status")
             }
+        }
+
+        override fun onCharacteristicChanged(
+            gatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic
+        ) {
+            println(
+                "Получено уведомление: ${
+                    characteristic.value?.joinToString(" ") {
+                        "%02x".format(it)
+                    }
+                }"
+            )
+
+            parseHeartRate(characteristic)
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
@@ -179,49 +187,33 @@ class BleRepository(context: Context) {
             }
         }
 
-        private fun parseBloodPressureData(characteristic: BluetoothGattCharacteristic) {
-            val value = characteristic.value ?: run {
-                println("Значение характеристики пустое (null)")
-                return
+        private fun parseHeartRate(
+            characteristic: BluetoothGattCharacteristic
+        ) {
+            val value = characteristic.value ?: return
+
+            if (value.size < 2) return
+
+            val flags = value[0].toInt()
+
+            val is16Bit = (flags and 0x01) != 0
+
+            val heartRate = if (is16Bit) {
+                ((value[2].toInt() and 0xFF) shl 8) or
+                        (value[1].toInt() and 0xFF)
+            } else {
+                value[1].toInt() and 0xFF
             }
 
-            if (value.isEmpty()) {
-                println("Значение характеристики пустое (0 байт)")
-                return
-            }
+            _heartRate.value = heartRate
 
-            println("Получено значение (hex): ${value.joinToString(" ") { "%02x".format(it) }}")
-            println("Длина: ${value.size} байт")
-
-            if (value.size < 7) {
-                println("Слишком короткое значение для Blood Pressure Measurement")
-                return
-            }
-
-            val flags = value[0].toInt() and 0xFF
-            println("Flags: $flags")
-
-            var offset = 1
-
-            val systolic = ((value[offset + 1].toInt() and 0xFF) shl 8) or (value[offset].toInt() and 0xFF)
-            offset += 2
-
-            val diastolic = ((value[offset + 1].toInt() and 0xFF) shl 8) or (value[offset].toInt() and 0xFF)
-            offset += 2
-
-            val mean = ((value[offset + 1].toInt() and 0xFF) shl 8) or (value[offset].toInt() and 0xFF)
-            offset += 2
-
-            val bpText = "$systolic/$diastolic mmHg"
-            _bloodPressure.value = bpText
-
-            println("Давление прочитано: $bpText")
+            println("Heart Rate = $heartRate bpm")
         }
     }
 
     companion object {
-        private val BLOOD_PRESSURE_SERVICE_UUID = UUID.fromString("00001810-0000-1000-8000-00805f9b34fb")
-        private val BLOOD_PRESSURE_MEASUREMENT_UUID = UUID.fromString("00002a35-0000-1000-8000-00805f9b34fb")
+        private val HEART_RATE_SERVICE_UUID = UUID.fromString("0000180d-0000-1000-8000-00805f9b34fb")
+        private val HEART_RATE_MEASUREMENT_UUID = UUID.fromString("00002a37-0000-1000-8000-00805f9b34fb")
         private val CLIENT_CHARACTERISTIC_CONFIG_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     }
 }
