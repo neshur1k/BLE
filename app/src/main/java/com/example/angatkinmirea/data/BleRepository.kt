@@ -122,13 +122,13 @@ class BleRepository(context: Context) {
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 val service = gatt.getService(HEART_RATE_SERVICE_UUID)
                 if (service == null) {
-                    println("Blood Pressure Service НЕ НАЙДЕН!")
+                    println("Heart Rate Service НЕ НАЙДЕН!")
                     return
                 }
 
                 val characteristic = service.getCharacteristic(HEART_RATE_MEASUREMENT_UUID)
                 if (characteristic == null) {
-                    println("Blood Pressure Measurement НЕ НАЙДЕНА!")
+                    println("Heart Rate Measurement НЕ НАЙДЕНА!")
                     return
                 }
 
